@@ -231,10 +231,13 @@ func (l *raftLog) nextCommittedEnts(allowUnstable bool) (ents []*pb.Entry) {
 		// Nothing to apply.
 		return nil
 	}
-	maxSize := l.maxApplyingEntsSize - l.applyingEntsSize
-	if maxSize <= 0 {
-		l.logger.Panicf("applying entry size (%d-%d)=%d not positive",
-			l.maxApplyingEntsSize, l.applyingEntsSize, maxSize)
+	if l.applyingEntsSize > 0 && l.applyingEntsSize >= l.maxApplyingEntsSize {
+		l.logger.Panicf("applying entry size (%d-%d) not positive",
+			l.maxApplyingEntsSize, l.applyingEntsSize)
+	}
+	var maxSize entryEncodingSize
+	if l.maxApplyingEntsSize > l.applyingEntsSize {
+		maxSize = l.maxApplyingEntsSize - l.applyingEntsSize
 	}
 	ents, err := l.slice(lo, hi, maxSize)
 	if err != nil {
@@ -341,7 +344,7 @@ func (l *raftLog) appliedTo(i uint64, size entryEncodingSize) {
 		// Defense against underflow.
 		l.applyingEntsSize = 0
 	}
-	l.applyingEntsPaused = l.applyingEntsSize >= l.maxApplyingEntsSize
+	l.applyingEntsPaused = l.applyingEntsSize > 0 && l.applyingEntsSize >= l.maxApplyingEntsSize
 }
 
 func (l *raftLog) acceptApplying(i uint64, size entryEncodingSize, allowUnstable bool) {
