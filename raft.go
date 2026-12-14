@@ -1589,7 +1589,7 @@ func stepLeader(r *raft, m *pb.Message) error {
 			r.sendAppend(m.GetFrom())
 		}
 
-		if r.readOnly.option != ReadOnlySafe || len(m.GetContext()) == 0 {
+		if len(m.GetContext()) == 0 {
 			return nil
 		}
 
@@ -2150,16 +2150,21 @@ func sendMsgReadIndexResponse(r *raft, m *pb.Message) {
 	// thinking: use an internally defined context instead of the user given context.
 	// We can express this in terms of the term and index instead of a user-supplied value.
 	// This would allow multiple reads to piggyback on the same message.
-	switch r.readOnly.option {
-	// If more than the local vote is needed, go through a full broadcast.
-	case ReadOnlySafe:
-		r.readOnly.addRequest(r.raftLog.committed, m)
-		// The local node automatically acks the request.
-		r.readOnly.recvAck(r.id, r.readOnly.heartbeatCtx())
-		r.bcastHeartbeat()
-	case ReadOnlyLeaseBased:
+	// A leader can only rely on its local lease if it is still a voter in the
+	// current configuration and has not initiated a leadership transfer (which
+	// authorizes the transferee to bypass followers' CheckQuorum lease via
+	// campaignTransfer). Otherwise, fall back to quorum heartbeat confirmation.
+	if r.readOnly.option == ReadOnlyLeaseBased && r.trk.IsVoter(r.id) && r.leadTransferee == None {
 		if resp := r.responseToReadIndexReq(m, r.raftLog.committed); resp.GetTo() != None {
 			r.send(resp)
 		}
+		return
 	}
+
+	// If more than the local vote is needed (or local lease is not valid), go
+	// through a full broadcast.
+	r.readOnly.addRequest(r.raftLog.committed, m)
+	// The local node automatically acks the request.
+	r.readOnly.recvAck(r.id, r.readOnly.heartbeatCtx())
+	r.bcastHeartbeat()
 }
